@@ -91,13 +91,30 @@ recovered from the PVC, and the upgrade window is correctly flagged `complete: f
 being reported as zero spend. That is the gap-detection behaviour working as intended: missing
 time must read as missing.
 
-### Known version skew
+### Version skew closed and re-verified on 1.37
 
-The agent is built against `client-go v0.30` while the cluster now runs 1.37, a seven-minor
-version gap and well outside the officially supported ±1. It works here because ZoneTax only
-reads `v1` core `Pod` and `Node` objects, which have been stable since 1.0, and no deprecation or
-`unknown field` warnings appear in any pod's logs. Worth tracking as maintenance rather than an
-incident, since the skew is wide enough that a future release could legitimately break it.
+The agent was built against `client-go v0.30` against a 1.37 API server, a seven-minor gap well
+outside the supported ±1. It worked, because only `v1` core `Pod` and `Node` objects are read, but
+the gap was closed rather than left to break later:
+
+- `k8s.io/api`, `k8s.io/apimachinery`, `k8s.io/client-go`: `v0.30.3` → **`v0.37.3`**
+- `client-go v0.37.3` requires Go 1.26, so both Dockerfiles and the CI and release workflows moved
+  `1.25` → `1.26`
+- No source changes were needed and no API deprecations surfaced
+
+Verified at three levels rather than assumed from a green build:
+
+| Level | Result |
+|---|---|
+| Local gates | `go build`, `go vet`, `gofmt`, `go test -race` 14/14, 82 UI tests, `helm lint`, no manifest drift |
+| Cross-compile | agent and collector for `linux/amd64` and `linux/arm64` |
+| CI | `build-test` and `lint-helm` green; all 6 image-build jobs green on Go 1.26 |
+| Runtime on the 1.37 cluster | deployed, **0 informer timeouts and 0 error lines across all six pods**, coverage 5/5, history intact at 169 buckets |
+| Accuracy after the bump | 1 GiB cross-AZ measured at **+0.70%**, correct zone pair, counted once, both endpoints resolved |
+
+The runtime check mattered: a dependency bump that compiles and passes unit tests can still fail
+to populate an informer cache against a real API server, and that failure mode would show up as
+silently degraded attribution rather than an error.
 
 ## Re-verified after 41 days continuous uptime (v0.7.2, 2026-11-25)
 
