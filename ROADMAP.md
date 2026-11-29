@@ -141,6 +141,15 @@ Scope: AWS/EKS, conntrack-based sampling. Both are settled decisions rather than
   managed services, load balancers) is reported as `unattributed_gb` rather than costed, so
   ZoneTax's total reads below the full AWS data-transfer bill by design. See
   [docs/accuracy.md](./docs/accuracy.md).
+- **`client-go` version skew.** The agent is built against `client-go v0.30`. It has been
+  verified working on a Kubernetes **1.37** cluster, a seven-minor gap well outside the supported
+  ±1, because ZoneTax only reads `v1` core `Pod` and `Node` objects. Low risk today but worth
+  bumping as routine maintenance rather than waiting for a break.
+- **Informer startup race on brand-new nodes.** Because the agent uses `hostNetwork`, it can
+  start before `kube-proxy` has programmed the route to the API server's ClusterIP, producing a
+  one-off 30-second `i/o timeout` on `*v1.Pod`/`*v1.Node` in the log. `client-go` retries and the
+  agent recovers without restarting, as verified through a full node-replacement cluster upgrade,
+  but the log line looks worse than it is.
 
 ## Non-goals
 

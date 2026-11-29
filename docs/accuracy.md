@@ -51,6 +51,54 @@ nodes, ignoring the reply direction, and billing non-billable traffic — and it
 pod-index resolution having silently degraded, since both endpoints resolved to the correct
 namespace and pod name.
 
+## Survived an EKS 1.36 -> 1.37 upgrade with full node replacement (2026-11-29)
+
+The test cluster was upgraded to Kubernetes **1.37**, which replaced all five nodes. Agents on
+freshly created nodes logged `client-go` informer failures that look alarming:
+
+```
+failed to list *v1.Pod: Get "https://172.20.0.1:443/api/v1/pods?...": dial tcp ... i/o timeout
+Failed to watch *v1.Node: ... i/o timeout
+```
+
+**This is a benign startup race, not a defect.** The agent runs with `hostNetwork: true`, so
+reaching the API server's ClusterIP VIP requires `kube-proxy` to have programmed the node's
+routing rules first. On a brand-new node the agent can win that race:
+
+| Time | Event |
+|---|---|
+| 13:06:16 | node created |
+| 13:06:23 | informer begins `ListAndWatch` |
+| 13:06:53 | informer times out after 30 s, VIP not yet routable |
+| 13:06:54 | `client-go` retries, agent main loop starts |
+
+Verified the recovery rather than assuming it:
+
+- **6 log lines total, all within one second, on one of five agents.** Zero occurrences in the
+  following 10 minutes and zero on the other four agents.
+- All six pods `Running 1/1` with **zero restarts**; `client-go` retried internally rather than
+  crash-looping.
+- Coverage reports **5/5 nodes measured, `complete: true`, 0 agents failed**.
+- The affected agent's informer cache is demonstrably populated: of 100 entries involving its
+  zone, 80 resolve to real pod names on both ends. A permanently broken cache would fall back to
+  `node:` for everything.
+- Counters advancing (+0.0019 GB over 35 s) after the upgrade.
+- All eight post-upgrade checks pass, including entry sums exact to 4.3e-19 and 122/122 metrics
+  series matching API entries.
+
+**History survived the node replacement.** 168 of 169 hourly buckets predate the restart,
+recovered from the PVC, and the upgrade window is correctly flagged `complete: false` rather than
+being reported as zero spend. That is the gap-detection behaviour working as intended: missing
+time must read as missing.
+
+### Known version skew
+
+The agent is built against `client-go v0.30` while the cluster now runs 1.37, a seven-minor
+version gap and well outside the officially supported ±1. It works here because ZoneTax only
+reads `v1` core `Pod` and `Node` objects, which have been stable since 1.0, and no deprecation or
+`unknown field` warnings appear in any pod's logs. Worth tracking as maintenance rather than an
+incident, since the skew is wide enough that a future release could legitimately break it.
+
 ## Re-verified after 41 days continuous uptime (v0.7.2, 2026-11-25)
 
 Fourth independent run, after **41 days with zero restarts** across all six pods.
