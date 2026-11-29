@@ -14,7 +14,7 @@ COPY ui/app/ ./
 RUN npm run build
 
 # Stage 2: compile the Go binary, embedding the UI assets built above.
-FROM golang:1.25-alpine AS build
+FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
