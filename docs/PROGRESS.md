@@ -466,3 +466,17 @@ variable. It was a reporting artifact — `valueFrom` entries have no `.value` f
 Then removed the deployment from the test cluster as requested. A final API snapshot (costs,
 history, top, map, metrics) was taken first, since the history PVC was 69 days old and not
 recoverable once deleted.
+
+Teardown is complete and verified: Helm release uninstalled, then the retained PVC (Helm keeps it
+via `helm.sh/resource-policy: keep`) and the namespace deleted. Confirmed zero remaining
+namespaces, ClusterRoles, ClusterRoleBindings, PVs, PriorityClasses or pods matching zonetax, all
+five nodes still `Ready`, and the backing EBS volume gone rather than merely detached
+(`describe-volumes` returns `InvalidVolume.NotFound`, and a tag-filtered search returns nothing),
+so it is no longer billing.
+
+One scope note on the fix: 512Mi was validated on 5 nodes with ~92 routes, because the cluster
+had already scaled back down by then. The OOM itself happened at 7 nodes with ~112 routes, so the
+fix was never run against the exact workload that broke it. Assuming memory scales linearly with
+route count — pessimistic, since the 7-day history window is bounded regardless — 112 routes
+projects to ~396Mi, which is 77% of 512Mi and 155% of the old 256Mi. The fix holds on that
+arithmetic, but the last stretch is projection rather than measurement.
