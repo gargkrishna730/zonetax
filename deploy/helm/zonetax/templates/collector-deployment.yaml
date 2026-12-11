@@ -38,12 +38,19 @@ spec:
           image: "{{ .Values.collector.image.repository }}:{{ .Values.collector.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.collector.image.pullPolicy }}
           env:
-            # Let the Go GC track the container memory limit instead of growing until OOM.
+            # Keep the Go GC under the container limit instead of growing until OOM.
+            #
+            # Deliberately a percentage of limits.memory rather than the limit itself:
+            # GOMEMLIMIT is a SOFT target the runtime may briefly exceed, so aiming it at the
+            # hard cgroup limit turns any overshoot into an OOMKill rather than a GC cycle.
+            # Observed on a 7-node cluster with 112 routes: the collector ran at ~188Mi of a
+            # 256Mi limit and was OOMKilled roughly every 15 minutes while still reporting
+            # correct data, so the symptom was restarts rather than wrong numbers.
+            #
+            # Expressed as a fraction so raising collector.resources.limits.memory keeps
+            # proportional headroom.
             - name: GOMEMLIMIT
-              valueFrom:
-                resourceFieldRef:
-                  resource: limits.memory
-                  divisor: "1"
+              value: {{ include "zonetax.collectorGoMemLimit" . | quote }}
             - name: HISTORY_FILE
               value: /data/history.json.gz
             - name: SCRAPE_INTERVAL_SECONDS

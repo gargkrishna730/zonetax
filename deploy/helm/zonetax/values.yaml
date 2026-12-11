@@ -57,6 +57,13 @@ collector:
   # Per-agent scrape timeout. Must stay well under scrapeIntervalSeconds. A timeout counts as a
   # failed scrape and shows up in the API's coverage block, never as zero traffic.
   scrapeTimeoutSeconds: 5
+  # GOMEMLIMIT is set to this percentage of resources.limits.memory, not to the limit itself.
+  # GOMEMLIMIT is a soft target the Go runtime may briefly exceed, so aiming it at the hard
+  # cgroup limit makes normal GC overshoot an OOMKill. Observed on a 7-node cluster: the
+  # collector ran at ~188Mi of a 256Mi limit and was OOMKilled about every 15 minutes while
+  # still serving correct data. Lower this if you still see OOMKills; raise
+  # resources.limits.memory if the collector is simply tracking more routes than it can hold.
+  goMemLimitPercent: 80
   # Cost history is saved to /data every 5 minutes and on shutdown, and reloaded on start.
   # Default (persistence.enabled=false): an emptyDir, which survives container crashes and
   # OOM restarts but not pod replacement (rollouts, node moves).
@@ -70,13 +77,25 @@ collector:
   service:
     type: ClusterIP
     port: 8080
+  # Sized from measurement, not guesswork. The collector holds the live route table plus 7 days
+  # of history, so its footprint scales with node count and route cardinality (distinct
+  # workload-pair/zone-pair combinations), not with traffic volume.
+  #
+  # The previous 256Mi limit was set when the test cluster had 5 nodes and ~40 routes. When that
+  # cluster autoscaled to 7 nodes and ~112 routes the collector ran a ~186Mi steady state with
+  # transient peaks over 256Mi, and was OOMKilled roughly every 15 minutes while still serving
+  # correct data. 512Mi was verified to hold on the same workload.
+  #
+  # Rough guide: 512Mi comfortably covers a few hundred routes. If the collector is OOMKilled,
+  # raise limits.memory rather than lowering goMemLimitPercent -- the percentage only gives the
+  # GC headroom, it cannot make an undersized limit fit.
   resources:
     requests:
       cpu: 100m
-      memory: 128Mi
+      memory: 192Mi
     limits:
       cpu: 500m
-      memory: 256Mi
+      memory: 512Mi
 
 serviceAccount:
   create: true

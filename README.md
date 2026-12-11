@@ -34,8 +34,10 @@ fully keyboard accessible (WCAG 2.2 AA, 0 axe violations).*
 ## Does ZoneTax cost anything to run?
 
 Compute-wise: the agent (DaemonSet) and collector are lightweight Go binaries — default requests
-are 50m CPU / 64Mi memory per agent pod and 100m CPU / 128Mi memory for the single collector pod
+are 50m CPU / 64Mi memory per agent pod and 100m CPU / 192Mi memory for the single collector pod
 (see [values.yaml](./deploy/helm/zonetax/values.yaml)), well within what most clusters have spare.
+The collector's footprint scales with node count and route cardinality rather than traffic volume,
+so on a large cluster raise `collector.resources.limits.memory` from its 512Mi default.
 
 Network-wise (the more interesting question, since ZoneTax measures cross-AZ *network* cost):
 the agent only reads a local kernel file (`/proc/net/nf_conntrack`) — zero network traffic. The
