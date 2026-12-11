@@ -82,13 +82,17 @@ collector:
   # workload-pair/zone-pair combinations), not with traffic volume.
   #
   # The previous 256Mi limit was set when the test cluster had 5 nodes and ~40 routes. When that
-  # cluster autoscaled to 7 nodes and ~112 routes the collector ran a ~186Mi steady state with
-  # transient peaks over 256Mi, and was OOMKilled roughly every 15 minutes while still serving
-  # correct data. 512Mi was verified to hold on the same workload.
+  # cluster autoscaled to 7 nodes and ~112 routes the collector was OOMKilled roughly every 15
+  # minutes while still serving correct data, so the symptom was restarts and history gaps rather
+  # than wrong numbers.
   #
-  # Rough guide: 512Mi comfortably covers a few hundred routes. If the collector is OOMKilled,
-  # raise limits.memory rather than lowering goMemLimitPercent -- the percentage only gives the
-  # GC headroom, it cannot make an undersized limit fit.
+  # Measured at 512Mi on a 5-node cluster with ~92 routes, watched for 21 minutes: ~260Mi typical
+  # with periodic peaks to 325Mi, which is 27% above the old 256Mi cap and explains why it could
+  # never have held. Note that peak is 63% of 512Mi, so this default is sized for small-to-medium
+  # clusters and has not been measured beyond ~112 routes. Watch
+  # container_memory_working_set_bytes and raise limits.memory if peaks approach it; raising the
+  # limit also scales GOMEMLIMIT via goMemLimitPercent. Lowering that percentage cannot make an
+  # undersized limit fit.
   resources:
     requests:
       cpu: 100m

@@ -447,8 +447,13 @@ the old and new `GOMEMLIMIT`, so the GC target was never the binding constraint.
 The real cause was sizing. The collector holds the live route table plus 7 days of history, so its
 footprint tracks node count and route cardinality rather than traffic volume. 256Mi was chosen
 back when the cluster had 5 nodes and ~40 routes; during this session it autoscaled 5 -> 7 -> 5
-and route count reached ~112. Raising the limit to 512Mi gave **0 restarts over 25 minutes at a
-stable 267Mi**, and 267Mi is itself above the old 256Mi cap, which closes the argument.
+and route count reached ~112. Raising the limit to 512Mi gave **0 restarts over 21 minutes**, with ~260Mi
+typical and periodic peaks to **325Mi** — 27% above the old 256Mi cap, which closes the argument.
+
+The peak only appeared once the pod had been up ~25 minutes. An earlier spot check at +7m read
+267Mi and was written up as "stable", which understated it; the longer watch corrected that and
+also showed 325Mi is 63% of the new 512Mi limit, so the default is sized for small-to-medium
+clusters rather than the "few hundred routes" first claimed.
 
 Shipped both changes, since 256Mi was the chart default every user inherited: `goMemLimitPercent`
 (default 80, with a helper handling Mi/Gi/M/G and leaving `GOMEMLIMIT` unset when no limit is
