@@ -430,3 +430,34 @@ rewrites its own files there, so releases don't remove it. The local `floorplan/
 self-gitignored. To refresh after code changes: ask Claude Code to "update the floorplan", then
 `node floorplan/serve.mjs --export <file> --include flows,notes` and copy the file to
 `gh-pages:architecture/index.html`.
+
+## 2026-12-11 — collector OOMKill found, fixed, and dev deployment retired
+
+Went to tear ZoneTax down from the test cluster and checked health first. The collector had
+**83 restarts**, `OOMKilled`, roughly every 15 minutes — while still reporting correct data and
+`coverage.complete: true`. That is why four validation runs missed it: the failure mode was
+restarts and history gaps, not wrong numbers.
+
+The first diagnosis was wrong, and worth recording as such. `GOMEMLIMIT` was set to
+`limits.memory` exactly; since it is a soft target the runtime may exceed, aiming it at the hard
+cgroup cap makes ordinary GC overshoot fatal. Fixed it to 80% of the limit, deployed, and **the
+OOM continued**. The measurement disproved the hypothesis: steady state was ~186Mi, below both
+the old and new `GOMEMLIMIT`, so the GC target was never the binding constraint.
+
+The real cause was sizing. The collector holds the live route table plus 7 days of history, so its
+footprint tracks node count and route cardinality rather than traffic volume. 256Mi was chosen
+back when the cluster had 5 nodes and ~40 routes; during this session it autoscaled 5 -> 7 -> 5
+and route count reached ~112. Raising the limit to 512Mi gave **0 restarts over 25 minutes at a
+stable 267Mi**, and 267Mi is itself above the old 256Mi cap, which closes the argument.
+
+Shipped both changes, since 256Mi was the chart default every user inherited: `goMemLimitPercent`
+(default 80, with a helper handling Mi/Gi/M/G and leaving `GOMEMLIMIT` unset when no limit is
+set), limits 256Mi -> 512Mi, requests 128Mi -> 192Mi, plus README and values.yaml sizing guidance.
+
+An earlier false alarm the same day: `jsonpath` printed `GOMEMLIMIT=` and looked like an unset
+variable. It was a reporting artifact — `valueFrom` entries have no `.value` field, and
+`kubectl describe` showed the value resolving correctly.
+
+Then removed the deployment from the test cluster as requested. A final API snapshot (costs,
+history, top, map, metrics) was taken first, since the history PVC was 69 days old and not
+recoverable once deleted.
