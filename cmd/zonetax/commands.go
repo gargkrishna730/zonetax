@@ -42,6 +42,8 @@ type mapResponse struct {
 	Entries             []mapEntry `json:"entries"`
 	TotalCrossAZGB      float64    `json:"total_cross_az_gb"`
 	TotalCrossAZCostUSD float64    `json:"total_cross_az_cost_usd"`
+	NoByteAccounting    []string   `json:"nodes_without_byte_accounting"`
+	CostUnknown         bool       `json:"cost_unknown"`
 }
 
 type historyBucket struct {
@@ -147,6 +149,10 @@ func cmdTop(args []string, w io.Writer) error {
 		return err
 	}
 	printHeader(w, "Top cross-AZ routes", m)
+	if m.CostUnknown {
+		fmt.Fprintln(w, "Cross-AZ traffic in this window is unknown: no node can count bytes.")
+		return nil
+	}
 	if !m.HasData || len(m.Entries) == 0 {
 		fmt.Fprintln(w, "No cross-AZ traffic observed in this window.")
 		return nil
@@ -200,9 +206,18 @@ func cmdReport(args []string, w io.Writer) error {
 		fmt.Fprintln(w, "No data yet for this window (collector may have just started).")
 		return nil
 	}
+	if m.CostUnknown {
+		// Zone rows and hourly buckets would all read $0, which is exactly the wrong answer.
+		fmt.Fprintln(w, "Cross-AZ traffic: unknown\nCross-AZ cost:    unknown (no node can count bytes)")
+		return nil
+	}
+	partial := ""
+	if len(m.NoByteAccounting) > 0 {
+		partial = fmt.Sprintf(" (partial: %d node(s) not measured)", len(m.NoByteAccounting))
+	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "Cross-AZ traffic:\t%s\n", fmtGB(m.TotalCrossAZGB))
-	fmt.Fprintf(tw, "Cross-AZ cost:\t%s\n", fmtUSD(m.TotalCrossAZCostUSD))
+	fmt.Fprintf(tw, "Cross-AZ traffic:\t%s%s\n", fmtGB(m.TotalCrossAZGB), partial)
+	fmt.Fprintf(tw, "Cross-AZ cost:\t%s%s\n", fmtUSD(m.TotalCrossAZCostUSD), partial)
 	if m.PricePerGBUSD > 0 {
 		fmt.Fprintf(tw, "Effective price:\t$%.4f/GB\n", m.PricePerGBUSD)
 	}
@@ -255,6 +270,10 @@ func printHeader(w io.Writer, title string, m mapResponse) {
 		fmt.Fprintf(w, " [%s %s]", m.Cloud, m.Region)
 	}
 	fmt.Fprintln(w)
+	if len(m.NoByteAccounting) > 0 {
+		fmt.Fprintf(w, "WARNING: kernel byte accounting is off on %d node(s): %s. Their traffic is NOT in these numbers (unknown, not $0).\n"+
+			"Fix on each node: sysctl -w net.netfilter.nf_conntrack_acct=1\n", len(m.NoByteAccounting), strings.Join(m.NoByteAccounting, ", "))
+	}
 	if m.HasData && !m.Complete {
 		if m.UnobservedSeconds > 0 {
 			fmt.Fprintf(w, "Note: the collector missed %s of this window (restart or gap). Everything else is real.\n", fmtDur(m.UnobservedSeconds))

@@ -309,6 +309,12 @@ type mapResponse struct {
 	Entries                []mapEntry `json:"entries"`
 	TotalCrossAZGB         float64    `json:"total_cross_az_gb"`
 	TotalCrossAZCostUSD    float64    `json:"total_cross_az_cost_usd"`
+	// NodesWithoutByteAccounting lists nodes whose agent currently cannot count bytes (kernel
+	// conntrack accounting off). Their traffic is missing from the totals: unknown, not zero.
+	NodesWithoutByteAccounting []string `json:"nodes_without_byte_accounting,omitempty"`
+	// CostUnknown is true when no scraped agent can count bytes and the window has no measured
+	// traffic, so the totals must be shown as unknown rather than $0.
+	CostUnknown bool `json:"cost_unknown"`
 }
 
 // parseRFC3339 parses a required RFC3339 query parameter, returning ok=false if missing/invalid.
@@ -376,6 +382,8 @@ func (h *Handler) Map(w http.ResponseWriter, r *http.Request) {
 		PricePerGBUSD:          summary.EffectivePricePerGB,
 		PricePerGBDirectionUSD: summary.PricePerGBDirection,
 		Entries:                make([]mapEntry, 0, len(deltas)),
+
+		NodesWithoutByteAccounting: summary.Coverage.NodesWithoutByteAccounting,
 	}
 	for _, d := range deltas {
 		resp.Entries = append(resp.Entries, mapEntry{
@@ -388,6 +396,12 @@ func (h *Handler) Map(w http.ResponseWriter, r *http.Request) {
 		resp.TotalCrossAZCostUSD += d.CostUSD
 	}
 	sortMapEntriesByCostDesc(resp.Entries)
+	// Unknown only when no agent can count bytes now AND the window holds no measured traffic;
+	// a window with real data shows it (flagged partial by nodes_without_byte_accounting).
+	// shortcut: coverage is current, not per-snapshot, so a past custom window recorded while
+	// accounting was off still reads $0; store coverage per history snapshot if that matters.
+	resp.CostUnknown = len(summary.Coverage.NodesWithoutByteAccounting) > 0 &&
+		summary.Coverage.Measured() <= 0 && len(resp.Entries) == 0
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)

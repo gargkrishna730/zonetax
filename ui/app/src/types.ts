@@ -41,6 +41,14 @@ export interface CostsResponse {
   // scrape_interval_seconds is the collector's actual collection cadence — the real bound on
   // data freshness (distinct from how often the UI itself polls).
   scrape_interval_seconds: number
+  coverage?: {
+    nodes_total: number
+    nodes_measured: number
+    complete: boolean
+    unmeasured_nodes?: string[]
+    // Nodes whose agent cannot count bytes (kernel conntrack accounting off): unknown, not $0.
+    nodes_without_byte_accounting?: string[]
+  }
 }
 
 // One hourly bucket from GET /api/v1/history.
@@ -109,4 +117,8 @@ export interface MapResponse {
   entries: MapEntry[]
   total_cross_az_gb: number
   total_cross_az_cost_usd: number
+  // Nodes whose agent currently cannot count bytes; their traffic is missing from the totals.
+  nodes_without_byte_accounting?: string[]
+  // No agent can count bytes at all: show totals as unknown, never $0.
+  cost_unknown?: boolean
 }

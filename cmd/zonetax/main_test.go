@@ -172,3 +172,37 @@ func TestFmtDur(t *testing.T) {
 		}
 	}
 }
+
+func TestNoByteAccountingShowsUnknownNotZero(t *testing.T) {
+	m := mapResponse{HasData: true, Complete: true, CostUnknown: true, NoByteAccounting: []string{"n1", "n2"}}
+	srv := fakeCollector(t, m, nil)
+	code, out, errs := runCLI("report", "--url", srv.URL, "--range", "15m")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	for _, want := range []string{"Cross-AZ cost:", "unknown", "byte accounting is off on 2 node(s): n1, n2", "nf_conntrack_acct=1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "$0.00") {
+		t.Errorf("unknown cost must not print as $0.00:\n%s", out)
+	}
+	_, top, _ := runCLI("top", "--url", srv.URL)
+	if !strings.Contains(top, "byte accounting is off") || !strings.Contains(top, "unknown") {
+		t.Errorf("top must warn and say unknown:\n%s", top)
+	}
+	if strings.Contains(top, "No cross-AZ traffic observed") {
+		t.Errorf("top must not claim there was no traffic:\n%s", top)
+	}
+}
+
+func TestSomeNodesWithoutByteAccountingIsPartial(t *testing.T) {
+	m := sample
+	m.NoByteAccounting = []string{"n2"}
+	srv := fakeCollector(t, m, nil)
+	_, out, _ := runCLI("report", "--url", srv.URL, "--range", "15m")
+	if !strings.Contains(out, "$0.25 (partial: 1 node(s) not measured)") {
+		t.Errorf("partial measurement must be flagged next to the cost:\n%s", out)
+	}
+}

@@ -46,6 +46,7 @@ import { useTheme } from './useTheme'
 import { CostHistoryChart } from './components/CostHistoryChart'
 import { Toolbar } from './components/Toolbar'
 import { FilterPanel, type FilterGroupDef, type RangeFilterDef, type ActiveChip } from './components/FilterPanel'
+import { ByteAccountingNotice } from './components/ByteAccountingNotice'
 import { SummaryStrip } from './components/SummaryStrip'
 import { RouteDetailsPanel } from './components/RouteDetailsPanel'
 import { TopOffendersTable } from './components/TopOffendersTable'
@@ -521,6 +522,8 @@ export default function App() {
             </div>
           )}
 
+          <ByteAccountingNotice nodes={mapData.data?.nodes_without_byte_accounting} costUnknown={mapData.data?.cost_unknown} />
+
           <SummaryStrip
             summary={summary}
             range={mapRange}
@@ -528,6 +531,8 @@ export default function App() {
             observedHours={observedHours}
             crossAZTrafficPercent={crossAZTrafficPercent}
             unattributedGB={costs?.totals.total_unattributed_gb}
+            costUnknown={mapData.data?.cost_unknown}
+            unmeasuredNodeCount={mapData.data?.nodes_without_byte_accounting?.length ?? 0}
           />
 
           <CostHistoryChart range={historyRange} onRangeChange={setHistoryRange} history={history.data} loading={history.loading} error={history.error} />
@@ -536,7 +541,7 @@ export default function App() {
             <div className="card-head">
               <h2 id="map-title">Traffic map</h2>
               <span className="card-sub num">
-                {flowGraph.nodes.length} {viewMode === 'zone' ? 'zones' : 'workloads'} · {flowGraph.pairs.length} routes · {fmtUSD(summary.totalCostUSD)} · {fmtGB(summary.totalGB)}
+                {flowGraph.nodes.length} {viewMode === 'zone' ? 'zones' : 'workloads'} · {flowGraph.pairs.length} routes · {mapData.data?.cost_unknown ? 'cost unknown' : `${fmtUSD(summary.totalCostUSD)} · ${fmtGB(summary.totalGB)}`}
               </span>
               <span className="spacer" />
               <div className="map-tools">

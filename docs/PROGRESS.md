@@ -480,3 +480,31 @@ fix was never run against the exact workload that broke it. Assuming memory scal
 route count — pessimistic, since the 7-day history window is bounded regardless — 112 routes
 projects to ~396Mi, which is 77% of 512Mi and 155% of the old 256Mi. The fix holds on that
 arithmetic, but the last stretch is projection rather than measurement.
+
+### 2026-12-19: silent $0 when kernel byte accounting is off
+
+Found by a design review: with `net.netfilter.nf_conntrack_acct=0` every conntrack flow carries
+-1 bytes, the aggregator only adds values above 0, and the node looked like it sent no cross-AZ
+traffic. `Flow.HasByteAccounting()` existed but only tests called it. The Helm init container
+normally sets the sysctl, so this only bites when that step fails or is disabled, but the
+failure was silent, which breaks rule 1.
+
+- **Agent** reads the sysctl at startup and every sample (authoritative under hostNetwork),
+  falling back to `HasByteAccounting()` on flows when it can't be read. Flows alone mislead
+  both ways: connections opened before the sysctl was set never get counters, and ones opened
+  before it was turned off keep theirs. New metrics: `zonetax_agent_byte_accounting_enabled`
+  (1/0/-1 not yet known) and `zonetax_agent_flows_without_bytes_total`.
+- **Collector**: an agent reporting 0 lands in `coverage.nodes_without_byte_accounting`, makes
+  `zonetax_coverage_complete` 0 and does not count as measured.
+- **API/UI/CLI**: `/api/v1/map` gains `nodes_without_byte_accounting` and `cost_unknown`. UI shows
+  a warning naming the nodes and the fix, "unknown" instead of $0 when nothing is measured, and
+  a "partial, N nodes not measured" tag when some are. CLI `top`/`report` match.
+
+Rejected during review: marking a history gap every cycle while any node is off. It would hide
+the healthy nodes' history and stop 5-minute downsampling (compaction keeps gap snapshots),
+reintroducing the collector memory growth fixed on 2026-10-03.
+
+Known limits: coverage is current, not stored per history snapshot, so a past custom window
+recorded while accounting was off still reads $0, and the hourly history chart has no unknown
+state. Not verified live: the test cluster is torn down, so no axe run or Playwright screenshot
+(rules 3 and 11); covered by Go and Vitest unit tests only.
