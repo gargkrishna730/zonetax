@@ -237,9 +237,9 @@ func collectOnce(ctx context.Context, clientset kubernetes.Interface, table *pri
 	// memory) means that node's traffic is simply not counted.
 	summary.Coverage = computeCoverage(ctx, clientset, targets, results)
 	if !summary.Coverage.Complete() {
-		log.Printf("collector: PARTIAL COVERAGE: %d/%d nodes measured, unmeasured=%v",
-			summary.Coverage.AgentsScraped, summary.Coverage.NodesTotal,
-			summary.Coverage.UnmeasuredNodes)
+		log.Printf("collector: PARTIAL COVERAGE: %d/%d nodes measured, unmeasured=%v, no_byte_accounting=%v",
+			summary.Coverage.Measured(), summary.Coverage.NodesTotal,
+			summary.Coverage.UnmeasuredNodes, summary.Coverage.NodesWithoutByteAccounting)
 	}
 
 	store.set(summary, nil)
@@ -271,6 +271,7 @@ func computeCoverage(ctx context.Context, clientset kubernetes.Interface, target
 	cov := costengine.Coverage{}
 
 	reporting := make(map[string]bool, len(results))
+	noAcct := make(map[string]bool)
 	for _, r := range results {
 		if r.Err != nil {
 			cov.AgentsFailed++
@@ -280,7 +281,17 @@ func computeCoverage(ctx context.Context, clientset kubernetes.Interface, target
 		if r.Target.NodeName != "" {
 			reporting[r.Target.NodeName] = true
 		}
+		if byteAccountingOff(r.Metrics) {
+			cov.AgentsWithoutByteAccounting++
+			if r.Target.NodeName != "" {
+				noAcct[r.Target.NodeName] = true // a map: two agent pods on one node mid-rollout list it once
+			}
+		}
 	}
+	for n := range noAcct {
+		cov.NodesWithoutByteAccounting = append(cov.NodesWithoutByteAccounting, n)
+	}
+	sort.Strings(cov.NodesWithoutByteAccounting)
 
 	nodes, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -295,6 +306,17 @@ func computeCoverage(ctx context.Context, clientset kubernetes.Interface, target
 	}
 	sort.Strings(cov.UnmeasuredNodes)
 	return cov
+}
+
+// byteAccountingOff reports whether an agent explicitly says kernel byte accounting is off.
+// Agents older than this metric don't export it, and -1 means "not yet determined"; neither is
+// treated as off.
+func byteAccountingOff(families map[string]*dto.MetricFamily) bool {
+	mf, ok := families["zonetax_agent_byte_accounting_enabled"]
+	if !ok || len(mf.GetMetric()) == 0 {
+		return false
+	}
+	return mf.GetMetric()[0].GetGauge().GetValue() == 0
 }
 
 // mergeScrapeResults logs (without failing the cycle) any per-agent scrape errors and merges

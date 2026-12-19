@@ -55,6 +55,8 @@ type coverage struct {
 	AgentsFailed    int      `json:"agents_failed"`
 	Complete        bool     `json:"complete"`
 	UnmeasuredNodes []string `json:"unmeasured_nodes,omitempty"`
+	// NoByteAccounting lists nodes whose agent cannot count bytes: their cost is unknown.
+	NoByteAccounting []string `json:"nodes_without_byte_accounting,omitempty"`
 }
 
 type entry struct {
@@ -103,11 +105,12 @@ func buildResponse(summary costengine.Summary, updatedAt time.Time, lastErr erro
 			PricePerGBDirectionUSD: summary.PricePerGBDirection,
 		},
 		Coverage: coverage{
-			NodesTotal:      summary.Coverage.NodesTotal,
-			NodesMeasured:   summary.Coverage.AgentsScraped,
-			AgentsFailed:    summary.Coverage.AgentsFailed,
-			Complete:        summary.Coverage.Complete(),
-			UnmeasuredNodes: summary.Coverage.UnmeasuredNodes,
+			NodesTotal:       summary.Coverage.NodesTotal,
+			NodesMeasured:    summary.Coverage.Measured(),
+			AgentsFailed:     summary.Coverage.AgentsFailed,
+			Complete:         summary.Coverage.Complete(),
+			UnmeasuredNodes:  summary.Coverage.UnmeasuredNodes,
+			NoByteAccounting: summary.Coverage.NodesWithoutByteAccounting,
 		},
 	}
 	if !updatedAt.IsZero() {

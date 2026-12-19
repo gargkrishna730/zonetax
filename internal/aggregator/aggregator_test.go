@@ -217,3 +217,33 @@ func TestAggregate_UnattributedBytesReported(t *testing.T) {
 		t.Errorf("attributed bytes = %d, want 100", got)
 	}
 }
+
+// With kernel byte accounting off every flow carries -1 bytes. Those flows must be counted as
+// NoBytes, not silently dropped (which made the node look like it sent $0 of traffic).
+func TestAggregate_FlowsWithoutBytesAreCounted(t *testing.T) {
+	topo := fakeTopology{
+		pods: map[string]podindex.PodInfo{
+			"10.0.1.1": {Namespace: "prod", Workload: "web", NodeName: "node-a"},
+			"10.0.2.1": {Namespace: "prod", Workload: "db", NodeName: "node-b"},
+		},
+		node: map[string]azmap.NodeInfo{
+			"node-a": {Name: "node-a", Zone: "us-east-1a"},
+			"node-b": {Name: "node-b", Zone: "us-east-1b"},
+		},
+	}
+	flows := []conntrack.Flow{
+		{OrigSrcIP: "10.0.1.1", OrigDstIP: "10.0.2.1", OrigBytes: -1, ReplyBytes: -1},
+		{OrigSrcIP: "8.8.8.8", OrigDstIP: "10.0.2.1", OrigBytes: -1, ReplyBytes: -1}, // unresolved too
+		{OrigSrcIP: "10.0.1.1", OrigDstIP: "10.0.2.1", OrigBytes: 100, ReplyBytes: 0},
+	}
+	out := Aggregate(flows, topo.resolve, "")
+	if out.NoBytes != 2 {
+		t.Errorf("NoBytes = %d, want 2", out.NoBytes)
+	}
+	if out.Unresolved != 1 {
+		t.Errorf("Unresolved = %d, want 1 (a no-bytes flow can still be unresolved)", out.Unresolved)
+	}
+	if len(out.Results) != 1 || out.Results[0].Bytes != 100 {
+		t.Errorf("Results = %+v, want the one measured flow with 100 bytes", out.Results)
+	}
+}

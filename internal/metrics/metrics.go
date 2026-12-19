@@ -74,8 +74,32 @@ var UnattributedBytesTotal = prometheus.NewCounter(
 	},
 )
 
+// ByteAccountingEnabled is 1 when this node's kernel reports conntrack byte counts, 0 when it
+// does not (net.netfilter.nf_conntrack_acct=0, so every flow's bytes are unknown), and -1 until
+// the agent has seen a non-empty conntrack table. The collector treats 0 as "cost unknown".
+var ByteAccountingEnabled = prometheus.NewGauge(
+	prometheus.GaugeOpts{
+		Namespace: "zonetax",
+		Subsystem: "agent",
+		Name:      "byte_accounting_enabled",
+		Help:      "1 if kernel conntrack byte accounting is on, 0 if off (fix: sysctl -w net.netfilter.nf_conntrack_acct=1), -1 if not yet determined.",
+	},
+)
+
+// FlowsWithoutBytesTotal counts flow-samples with no byte counts: a long-lived connection is
+// counted again every sample. Its rate going up means traffic on this node is not being measured.
+var FlowsWithoutBytesTotal = prometheus.NewCounter(
+	prometheus.CounterOpts{
+		Namespace: "zonetax",
+		Subsystem: "agent",
+		Name:      "flows_without_bytes_total",
+		Help:      "Flow-samples (one per flow per sample) with no byte counts because conntrack accounting was off when the flow started.",
+	},
+)
+
 // MustRegister registers all agent metrics with the given registerer. Called once at startup;
 // panics on duplicate registration (a programming error, not a runtime condition to recover from).
 func MustRegister(reg prometheus.Registerer) {
-	reg.MustRegister(CrossAZBytesTotal, SameAZBytesTotal, SampleDurationSeconds, UnresolvedFlowsTotal, UnattributedBytesTotal)
+	reg.MustRegister(CrossAZBytesTotal, SameAZBytesTotal, SampleDurationSeconds, UnresolvedFlowsTotal, UnattributedBytesTotal,
+		ByteAccountingEnabled, FlowsWithoutBytesTotal)
 }

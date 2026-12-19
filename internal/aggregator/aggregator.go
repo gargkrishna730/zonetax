@@ -49,6 +49,9 @@ type AggregateOutput struct {
 	// traffic (it is just not pod-to-pod), so reporting it keeps the gap between ZoneTax and the
 	// bill visible instead of invisible.
 	UnattributedBytes int64
+	// NoBytes counts flows skipped because the kernel reported no byte counts for them
+	// (conntrack accounting off). Their traffic is unknown, not zero.
+	NoBytes int
 }
 
 // Aggregate attributes the bytes in each conntrack flow to the workloads and AZs at both ends.
@@ -70,8 +73,14 @@ func Aggregate(flows []conntrack.Flow, resolve ResolveFunc, localNode string) Ag
 	totals := make(map[Key]int64)
 	unresolved := 0
 	var unattributed int64
+	noBytes := 0
 
 	for _, f := range flows {
+		// Counted, not skipped: resolution below still runs so unresolved_flows_total stays
+		// meaningful, and the > 0 checks keep -1 byte counts out of every total.
+		if !f.HasByteAccounting() {
+			noBytes++
+		}
 		srcPod, srcNode, srcOK := resolve(f.OrigSrcIP)
 		// The real responder is the reply tuple's source. For a connection to a ClusterIP
 		// Service, OrigDstIP is the virtual Service IP (DNAT happens on the source node) and only
@@ -118,5 +127,5 @@ func Aggregate(flows []conntrack.Flow, resolve ResolveFunc, localNode string) Ag
 	for k, b := range totals {
 		results = append(results, Result{Key: k, Bytes: b})
 	}
-	return AggregateOutput{Results: results, Unresolved: unresolved, UnattributedBytes: unattributed}
+	return AggregateOutput{Results: results, Unresolved: unresolved, UnattributedBytes: unattributed, NoBytes: noBytes}
 }

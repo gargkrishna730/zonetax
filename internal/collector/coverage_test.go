@@ -8,6 +8,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
+	dto "github.com/prometheus/client_model/go"
+
 	"github.com/gargkrishna730/zonetax/internal/scrape"
 )
 
@@ -88,5 +90,60 @@ func TestComputeCoverageNoAgents(t *testing.T) {
 	}
 	if len(cov.UnmeasuredNodes) != 1 {
 		t.Errorf("UnmeasuredNodes = %v, want [n1]", cov.UnmeasuredNodes)
+	}
+}
+
+func accountingFamily(v float64) map[string]*dto.MetricFamily {
+	name := "zonetax_agent_byte_accounting_enabled"
+	return map[string]*dto.MetricFamily{name: {Name: &name, Metric: []*dto.Metric{{Gauge: &dto.Gauge{Value: &v}}}}}
+}
+
+// An agent that is scraped fine but cannot count bytes has measured nothing: its node's cost is
+// unknown, so coverage must not be complete and it must not count as measured.
+func TestComputeCoverageNoByteAccounting(t *testing.T) {
+	cs := fake.NewSimpleClientset(plainNode("n1"), plainNode("n2"), plainNode("n3"))
+	targets := []scrape.Target{{NodeName: "n1"}, {NodeName: "n2"}, {NodeName: "n3"}}
+	results := []scrape.Result{
+		{Target: scrape.Target{NodeName: "n1"}, Metrics: accountingFamily(1)},
+		{Target: scrape.Target{NodeName: "n2"}, Metrics: accountingFamily(0)},
+		{Target: scrape.Target{NodeName: "n3"}, Metrics: accountingFamily(-1)}, // not yet known: not flagged
+	}
+
+	cov := computeCoverage(context.Background(), cs, targets, results)
+	if cov.Complete() {
+		t.Error("coverage must not be complete when a node has byte accounting off")
+	}
+	if len(cov.NodesWithoutByteAccounting) != 1 || cov.NodesWithoutByteAccounting[0] != "n2" {
+		t.Errorf("NodesWithoutByteAccounting = %v, want [n2]", cov.NodesWithoutByteAccounting)
+	}
+	if cov.Measured() != 2 {
+		t.Errorf("Measured() = %d, want 2", cov.Measured())
+	}
+	if len(cov.UnmeasuredNodes) != 0 {
+		t.Errorf("UnmeasuredNodes = %v, want none (n2 was scraped)", cov.UnmeasuredNodes)
+	}
+}
+
+// Agents from before the metric existed don't export it; that must not be read as "off".
+func TestByteAccountingOffIgnoresMissingMetric(t *testing.T) {
+	if byteAccountingOff(nil) {
+		t.Error("missing metric must not count as accounting off")
+	}
+}
+
+// Two agent pods on one node during a rollout must list the node once, sorted.
+func TestComputeCoverageNoByteAccountingDeduped(t *testing.T) {
+	cs := fake.NewSimpleClientset(plainNode("a"), plainNode("b"))
+	results := []scrape.Result{
+		{Target: scrape.Target{NodeName: "b"}, Metrics: accountingFamily(0)},
+		{Target: scrape.Target{NodeName: "b"}, Metrics: accountingFamily(0)},
+		{Target: scrape.Target{NodeName: "a"}, Metrics: accountingFamily(0)},
+	}
+	cov := computeCoverage(context.Background(), cs, nil, results)
+	if got := cov.NodesWithoutByteAccounting; len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Errorf("NodesWithoutByteAccounting = %v, want [a b]", got)
+	}
+	if cov.Measured() != 0 {
+		t.Errorf("Measured() = %d, want 0 (all three scraped agents are off)", cov.Measured())
 	}
 }

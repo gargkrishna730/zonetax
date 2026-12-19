@@ -104,7 +104,7 @@ func Update(s costengine.Summary) {
 	EffectivePricePerGB.WithLabelValues(s.Cloud, regionLabel(s.Region)).Set(s.EffectivePricePerGB)
 
 	NodesTotal.Set(float64(s.Coverage.NodesTotal))
-	NodesMeasured.Set(float64(s.Coverage.AgentsScraped))
+	NodesMeasured.Set(float64(s.Coverage.Measured()))
 	CoverageComplete.Set(boolToFloat(s.Coverage.Complete()))
 
 	PerRouteCostUSD.Reset()
