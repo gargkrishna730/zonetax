@@ -86,8 +86,9 @@ var ByteAccountingEnabled = prometheus.NewGauge(
 	},
 )
 
-// FlowsWithoutBytesTotal counts flow-samples with no byte counts: a long-lived connection is
-// counted again every sample. Its rate going up means traffic on this node is not being measured.
+// FlowsWithoutBytesTotal counts flow-samples for pod traffic this agent owns that carry no byte
+// counts: a long-lived connection is counted again every sample. A rising rate means some of
+// this node's pod traffic is not being measured.
 var FlowsWithoutBytesTotal = prometheus.NewCounter(
 	prometheus.CounterOpts{
 		Namespace: "zonetax",

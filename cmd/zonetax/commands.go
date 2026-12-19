@@ -154,6 +154,10 @@ func cmdTop(args []string, w io.Writer) error {
 		return nil
 	}
 	if !m.HasData || len(m.Entries) == 0 {
+		if len(m.NoByteAccounting) > 0 {
+			fmt.Fprintln(w, "No cross-AZ traffic observed on the measured nodes in this window.")
+			return nil
+		}
 		fmt.Fprintln(w, "No cross-AZ traffic observed in this window.")
 		return nil
 	}

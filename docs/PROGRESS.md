@@ -508,3 +508,8 @@ Known limits: coverage is current, not stored per history snapshot, so a past cu
 recorded while accounting was off still reads $0, and the hourly history chart has no unknown
 state. Not verified live: the test cluster is torn down, so no axe run or Playwright screenshot
 (rules 3 and 11); covered by Go and Vitest unit tests only.
+
+ECC `go-review` pass on the same change (0 critical, 0 high): collector now publishes the cost
+gauges as NaN (not 0) when no agent can count bytes, plus `zonetax_nodes_without_byte_accounting`;
+the agent's no-bytes counter only counts flows it owns and resolved (cross-node flows appear in
+both nodes' tables); `top` no longer says "no traffic" when some nodes are unmeasured.

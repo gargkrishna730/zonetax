@@ -206,3 +206,11 @@ func TestSomeNodesWithoutByteAccountingIsPartial(t *testing.T) {
 		t.Errorf("partial measurement must be flagged next to the cost:\n%s", out)
 	}
 }
+
+func TestTopEmptyWindowWithUnmeasuredNodes(t *testing.T) {
+	srv := fakeCollector(t, mapResponse{HasData: true, Complete: true, NoByteAccounting: []string{"n2"}}, nil)
+	_, out, _ := runCLI("top", "--url", srv.URL)
+	if !strings.Contains(out, "on the measured nodes") || strings.Contains(out, "No cross-AZ traffic observed in this window.") {
+		t.Errorf("must not claim no traffic for unmeasured nodes:\n%s", out)
+	}
+}

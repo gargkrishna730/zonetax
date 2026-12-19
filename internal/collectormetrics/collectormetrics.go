@@ -10,6 +10,7 @@ package collectormetrics
 
 import (
 	"github.com/prometheus/client_golang/prometheus"
+	"math"
 
 	"github.com/gargkrishna730/zonetax/internal/costengine"
 )
@@ -71,6 +72,14 @@ var (
 		Help:      "1 if every node was measured in the last cycle, 0 if measurement was partial.",
 	})
 
+	// NodesWithoutByteAccounting is how many nodes' agents report kernel byte accounting off:
+	// their traffic is unknown, not zero.
+	NodesWithoutByteAccounting = prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: "zonetax",
+		Name:      "nodes_without_byte_accounting",
+		Help:      "Nodes whose agent cannot count bytes (nf_conntrack_acct=0). Their traffic is missing from the cost figures. Fix: sysctl -w net.netfilter.nf_conntrack_acct=1.",
+	})
+
 	// PerRouteCostUSD breaks spend down by zone pair and workload pair, matching the dashboard's
 	// top-offenders view. Cardinality is bounded by distinct workload pairs that actually talk
 	// across zones, which is small in practice.
@@ -86,7 +95,7 @@ var (
 func Register(r prometheus.Registerer) {
 	r.MustRegister(
 		CrossAZCostUSD, CrossAZGB, UnattributedGB, EffectivePricePerGB,
-		NodesTotal, NodesMeasured, CoverageComplete, PerRouteCostUSD,
+		NodesTotal, NodesMeasured, CoverageComplete, PerRouteCostUSD, NodesWithoutByteAccounting,
 	)
 }
 
@@ -96,8 +105,16 @@ func Register(r prometheus.Registerer) {
 // than keep reporting its last value forever, which would make a fixed cost problem look
 // permanently unfixed.
 func Update(s costengine.Summary) {
-	CrossAZCostUSD.Set(s.TotalCrossAZCost)
-	CrossAZGB.Set(s.TotalCrossAZGB)
+	// NaN, not 0, when no agent can count bytes: Prometheus's "no value", so a dashboard or
+	// alert reading the cost gauge alone can't mistake "unknown" for $0.
+	if len(s.Coverage.NodesWithoutByteAccounting) > 0 && s.Coverage.Measured() <= 0 {
+		CrossAZCostUSD.Set(math.NaN())
+		CrossAZGB.Set(math.NaN())
+	} else {
+		CrossAZCostUSD.Set(s.TotalCrossAZCost)
+		CrossAZGB.Set(s.TotalCrossAZGB)
+	}
+	NodesWithoutByteAccounting.Set(float64(len(s.Coverage.NodesWithoutByteAccounting)))
 	UnattributedGB.Set(s.TotalUnattributedGB)
 
 	EffectivePricePerGB.Reset()

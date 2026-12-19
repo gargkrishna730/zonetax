@@ -237,13 +237,31 @@ func TestAggregate_FlowsWithoutBytesAreCounted(t *testing.T) {
 		{OrigSrcIP: "10.0.1.1", OrigDstIP: "10.0.2.1", OrigBytes: 100, ReplyBytes: 0},
 	}
 	out := Aggregate(flows, topo.resolve, "")
-	if out.NoBytes != 2 {
-		t.Errorf("NoBytes = %d, want 2", out.NoBytes)
+	if out.NoBytes != 1 {
+		t.Errorf("NoBytes = %d, want 1 (the unresolved flow is not this node's pod traffic)", out.NoBytes)
 	}
 	if out.Unresolved != 1 {
 		t.Errorf("Unresolved = %d, want 1 (a no-bytes flow can still be unresolved)", out.Unresolved)
 	}
 	if len(out.Results) != 1 || out.Results[0].Bytes != 100 {
 		t.Errorf("Results = %+v, want the one measured flow with 100 bytes", out.Results)
+	}
+}
+
+// A cross-node flow appears in both nodes' tables; only the owning agent may count it.
+func TestAggregate_NoBytesOnlyForOwnedFlows(t *testing.T) {
+	topo := fakeTopology{
+		pods: map[string]podindex.PodInfo{
+			"10.0.1.1": {Namespace: "prod", Workload: "web", NodeName: "node-a"},
+			"10.0.2.1": {Namespace: "prod", Workload: "db", NodeName: "node-b"},
+		},
+		node: map[string]azmap.NodeInfo{"node-a": {Zone: "a"}, "node-b": {Zone: "b"}},
+	}
+	flows := []conntrack.Flow{{OrigSrcIP: "10.0.1.1", OrigDstIP: "10.0.2.1", OrigBytes: -1, ReplyBytes: -1}}
+	if got := Aggregate(flows, topo.resolve, "node-b").NoBytes; got != 0 {
+		t.Errorf("node-b NoBytes = %d, want 0 (node-a owns this flow)", got)
+	}
+	if got := Aggregate(flows, topo.resolve, "node-a").NoBytes; got != 1 {
+		t.Errorf("node-a NoBytes = %d, want 1", got)
 	}
 }

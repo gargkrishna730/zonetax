@@ -32,6 +32,7 @@ func TestByteAccountingState(t *testing.T) {
 
 // The gauge must reflect the last known state, and an empty sample must not overwrite it.
 func TestAccountingTrackerSetsGauge(t *testing.T) {
+	restoreAccounting(t)
 	acctSysctlPath = filepath.Join(t.TempDir(), "missing") // force the flow-based fallback
 	metrics.ByteAccountingEnabled.Set(accountingUnknown)
 	a := &accountingTracker{last: accountingUnknown}
@@ -53,20 +54,35 @@ func TestAccountingTrackerSetsGauge(t *testing.T) {
 // The sysctl wins over flows: a fresh install whose live flows all predate the sysctl (so carry
 // no bytes) is "on", and a node switched off at runtime is "off" even if old flows have bytes.
 func TestAccountingTrackerPrefersSysctl(t *testing.T) {
+	restoreAccounting(t)
 	path := filepath.Join(t.TempDir(), "nf_conntrack_acct")
 	acctSysctlPath = path
-	t.Cleanup(func() { acctSysctlPath = "/proc/sys/net/netfilter/nf_conntrack_acct" })
+	write := func(v string) {
+		if err := os.WriteFile(path, []byte(v), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 
-	os.WriteFile(path, []byte("1\n"), 0o644)
+	write("1\n")
 	a := &accountingTracker{last: accountingUnknown}
 	if got := a.observe([]conntrack.Flow{{OrigBytes: -1, ReplyBytes: -1}}); got != accountingOn {
 		t.Errorf("sysctl=1 with byte-less old flows: got %d, want on", got)
 	}
-	os.WriteFile(path, []byte("0\n"), 0o644)
+	write("0\n")
 	if got := a.observe([]conntrack.Flow{{OrigBytes: 9, ReplyBytes: 9}}); got != accountingOff {
 		t.Errorf("sysctl=0 with old counted flows: got %d, want off", got)
 	}
 	if got := testutil.ToFloat64(metrics.ByteAccountingEnabled); got != accountingOff {
 		t.Errorf("gauge = %v, want 0", got)
 	}
+}
+
+// restoreAccounting puts the package-level sysctl path and gauge back after a test.
+func restoreAccounting(t *testing.T) {
+	t.Helper()
+	orig := acctSysctlPath
+	t.Cleanup(func() {
+		acctSysctlPath = orig
+		metrics.ByteAccountingEnabled.Set(accountingUnknown)
+	})
 }
