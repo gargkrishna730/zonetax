@@ -456,3 +456,61 @@ func TestCosts_CompleteCoverage(t *testing.T) {
 		t.Error("complete = false, want true when every node reported")
 	}
 }
+
+// When no agent can count bytes the map totals measure nothing: the API must say cost_unknown
+// and name the nodes, instead of returning a plain $0.
+func TestMap_NoByteAccountingIsUnknownNotZero(t *testing.T) {
+	cases := []struct {
+		name        string
+		cov         costengine.Coverage
+		wantUnknown bool
+	}{
+		{"all agents off", costengine.Coverage{NodesTotal: 2, AgentsScraped: 2, AgentsWithoutByteAccounting: 2, NodesWithoutByteAccounting: []string{"n1", "n2"}}, true},
+		{"one of two off", costengine.Coverage{NodesTotal: 2, AgentsScraped: 2, AgentsWithoutByteAccounting: 1, NodesWithoutByteAccounting: []string{"n2"}}, false},
+	}
+	for _, c := range cases {
+		store := &collector.Store{}
+		store.SetLatestForTest(costengine.Summary{Coverage: c.cov})
+		rr := httptest.NewRecorder()
+		NewHandler(store).Map(rr, httptest.NewRequest(http.MethodGet, "/api/v1/map?range=15m", nil))
+
+		var resp mapResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("%s: unmarshal: %v", c.name, err)
+		}
+		if resp.CostUnknown != c.wantUnknown {
+			t.Errorf("%s: CostUnknown = %v, want %v", c.name, resp.CostUnknown, c.wantUnknown)
+		}
+		if len(resp.NodesWithoutByteAccounting) != len(c.cov.NodesWithoutByteAccounting) {
+			t.Errorf("%s: nodes = %v, want %v", c.name, resp.NodesWithoutByteAccounting, c.cov.NodesWithoutByteAccounting)
+		}
+	}
+}
+
+// A window with real recorded traffic must keep its real cost even if every agent is off now:
+// hiding measured spend as "unknown" would be its own kind of wrong answer.
+func TestMap_NoByteAccountingKeepsMeasuredWindow(t *testing.T) {
+	store := &collector.Store{}
+	store.SetLatestForTest(costengine.Summary{Coverage: costengine.Coverage{
+		NodesTotal: 1, AgentsScraped: 1, AgentsWithoutByteAccounting: 1, NodesWithoutByteAccounting: []string{"n1"},
+	}})
+	base := time.Now().UTC().Add(-10 * time.Minute)
+	e := func(gb, usd float64) []costengine.Entry {
+		return []costengine.Entry{{SrcZone: "a", DstZone: "b", SrcNamespace: "ns", SrcWorkload: "w", DstNamespace: "ns", DstWorkload: "d", GB: gb, CostUSD: usd}}
+	}
+	store.History().Record(base, 1.00, 50, 0, e(50, 1.00))
+	store.History().Record(base.Add(5*time.Minute), 1.60, 80, 0, e(80, 1.60))
+
+	rr := httptest.NewRecorder()
+	NewHandler(store).Map(rr, httptest.NewRequest(http.MethodGet, "/api/v1/map?range=15m", nil))
+	var resp mapResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if resp.CostUnknown {
+		t.Error("CostUnknown = true, want false: the window has measured traffic")
+	}
+	if len(resp.NodesWithoutByteAccounting) != 1 {
+		t.Errorf("nodes = %v, want [n1] so the UI can flag it partial", resp.NodesWithoutByteAccounting)
+	}
+}

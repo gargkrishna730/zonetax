@@ -49,6 +49,9 @@ type AggregateOutput struct {
 	// traffic (it is just not pod-to-pod), so reporting it keeps the gap between ZoneTax and the
 	// bill visible instead of invisible.
 	UnattributedBytes int64
+	// NoBytes counts flows this agent owns and resolved to two pods, but whose bytes the kernel
+	// did not report (conntrack accounting off when the flow started). Unknown, not zero.
+	NoBytes int
 }
 
 // Aggregate attributes the bytes in each conntrack flow to the workloads and AZs at both ends.
@@ -70,6 +73,7 @@ func Aggregate(flows []conntrack.Flow, resolve ResolveFunc, localNode string) Ag
 	totals := make(map[Key]int64)
 	unresolved := 0
 	var unattributed int64
+	noBytes := 0
 
 	for _, f := range flows {
 		srcPod, srcNode, srcOK := resolve(f.OrigSrcIP)
@@ -97,6 +101,12 @@ func Aggregate(flows []conntrack.Flow, resolve ResolveFunc, localNode string) Ag
 		if localNode != "" && srcPod.NodeName != localNode {
 			continue // the agent on the source pod's node owns this connection
 		}
+		// Counted only for flows this agent owns and could attribute, so the metric means "this
+		// node's pod traffic with unknown bytes". The > 0 checks keep -1 out of every total.
+		if !f.HasByteAccounting() {
+			noBytes++
+			continue
+		}
 
 		if f.OrigBytes > 0 {
 			totals[Key{
@@ -118,5 +128,5 @@ func Aggregate(flows []conntrack.Flow, resolve ResolveFunc, localNode string) Ag
 	for k, b := range totals {
 		results = append(results, Result{Key: k, Bytes: b})
 	}
-	return AggregateOutput{Results: results, Unresolved: unresolved, UnattributedBytes: unattributed}
+	return AggregateOutput{Results: results, Unresolved: unresolved, UnattributedBytes: unattributed, NoBytes: noBytes}
 }

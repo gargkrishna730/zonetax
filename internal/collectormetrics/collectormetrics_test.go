@@ -1,6 +1,7 @@
 package collectormetrics
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -133,4 +134,25 @@ func dump(t *testing.T, c prometheus.Collector) string {
 		sb.WriteString(mf.String())
 	}
 	return sb.String()
+}
+
+// When no agent can count bytes the cost gauge must be NaN (no value), not a fabricated 0.
+func TestUpdateUnknownCostIsNaNNotZero(t *testing.T) {
+	Update(costengine.Summary{
+		TotalCrossAZCost: 0,
+		Coverage: costengine.Coverage{
+			NodesTotal: 2, AgentsScraped: 2, AgentsWithoutByteAccounting: 2,
+			NodesWithoutByteAccounting: []string{"n1", "n2"},
+		},
+	})
+	if got := testutil.ToFloat64(CrossAZCostUSD); !math.IsNaN(got) {
+		t.Errorf("cross_az_cost_usd = %v, want NaN", got)
+	}
+	if got := testutil.ToFloat64(NodesWithoutByteAccounting); got != 2 {
+		t.Errorf("nodes_without_byte_accounting = %v, want 2", got)
+	}
+	Update(costengine.Summary{TotalCrossAZCost: 1.5, Coverage: costengine.Coverage{NodesTotal: 1, AgentsScraped: 1}})
+	if got := testutil.ToFloat64(CrossAZCostUSD); got != 1.5 {
+		t.Errorf("cross_az_cost_usd = %v, want 1.5 once measured", got)
+	}
 }

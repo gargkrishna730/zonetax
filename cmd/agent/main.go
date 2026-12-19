@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -32,6 +33,11 @@ const (
 	conntrackPath = "/proc/net/nf_conntrack"
 
 	defaultSampleInterval = 15 * time.Second
+
+	// Values of the byte_accounting_enabled gauge.
+	accountingUnknown = -1
+	accountingOff     = 0
+	accountingOn      = 1
 )
 
 func main() {
@@ -52,6 +58,16 @@ func main() {
 	reg := prometheus.NewRegistry()
 	metrics.MustRegister(reg)
 
+	// Check at startup so a node that can't count bytes is flagged in the log immediately,
+	// rather than silently reporting $0 forever.
+	acct := &accountingTracker{last: accountingUnknown}
+	metrics.ByteAccountingEnabled.Set(accountingUnknown)
+	if flows, err := readFlows(); err != nil {
+		log.Printf("warning: cannot read %s at startup: %v", conntrackPath, err)
+	} else if acct.observe(flows) == accountingUnknown {
+		log.Printf("conntrack table is empty; byte accounting will be checked on the next sample")
+	}
+
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
@@ -62,7 +78,7 @@ func main() {
 		log.Fatalf("failed to build pod/node index: %v", err)
 	}
 
-	go runSampleLoop(ctx, store, sampleInterval, nodeName)
+	go runSampleLoop(ctx, store, acct, sampleInterval, nodeName)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +127,7 @@ func buildPodIndex(ctx context.Context) (*podindex.Store, error) {
 // (see deltatrack's package doc for why this is required at all: conntrack's byte counters are
 // cumulative-per-connection, not per-sample, and directly Add()-ing them double/triple/N-counts
 // any connection that outlives one sample interval).
-func runSampleLoop(ctx context.Context, store *podindex.Store, interval time.Duration, localNode string) {
+func runSampleLoop(ctx context.Context, store *podindex.Store, acct *accountingTracker, interval time.Duration, localNode string) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -121,27 +137,22 @@ func runSampleLoop(ctx context.Context, store *podindex.Store, interval time.Dur
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := sampleOnce(store, tracker, localNode); err != nil {
+			if err := sampleOnce(store, tracker, acct, localNode); err != nil {
 				log.Printf("sample error: %v", err)
 			}
 		}
 	}
 }
 
-func sampleOnce(store *podindex.Store, tracker *deltatrack.Tracker, localNode string) error {
+func sampleOnce(store *podindex.Store, tracker *deltatrack.Tracker, acct *accountingTracker, localNode string) error {
 	timer := prometheus.NewTimer(metrics.SampleDurationSeconds)
 	defer timer.ObserveDuration()
 
-	f, err := os.Open(conntrackPath)
+	flows, err := readFlows()
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-
-	flows, err := conntrack.ParseReader(f)
-	if err != nil {
-		return err
-	}
+	acct.observe(flows)
 	// Rewrite each flow's OrigBytes from "cumulative since connection open" to "bytes since
 	// last sample" BEFORE aggregation — the aggregator/metrics layers have no concept of
 	// sampling history and must receive true per-interval deltas to report accurate cost.
@@ -154,6 +165,9 @@ func sampleOnce(store *podindex.Store, tracker *deltatrack.Tracker, localNode st
 	if out.UnattributedBytes > 0 {
 		metrics.UnattributedBytesTotal.Add(float64(out.UnattributedBytes))
 	}
+	if out.NoBytes > 0 {
+		metrics.FlowsWithoutBytesTotal.Add(float64(out.NoBytes))
+	}
 
 	for _, r := range out.Results {
 		if r.CrossAZ() {
@@ -163,4 +177,72 @@ func sampleOnce(store *podindex.Store, tracker *deltatrack.Tracker, localNode st
 		}
 	}
 	return nil
+}
+
+func readFlows() ([]conntrack.Flow, error) {
+	f, err := os.Open(conntrackPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return conntrack.ParseReader(f)
+}
+
+// acctSysctlPath is the kernel setting itself. With hostNetwork it reflects the node's network
+// namespace, so it is the authoritative answer: flows alone mislead in both directions (flows
+// opened before the sysctl was set never get counters; flows opened before it was turned off
+// keep theirs).
+var acctSysctlPath = "/proc/sys/net/netfilter/nf_conntrack_acct"
+
+// readAcctSysctl returns the kernel setting, or ok=false if it can't be read or parsed.
+func readAcctSysctl() (state int, ok bool) {
+	b, err := os.ReadFile(acctSysctlPath)
+	if err != nil {
+		return accountingUnknown, false
+	}
+	switch strings.TrimSpace(string(b)) {
+	case "0":
+		return accountingOff, true
+	case "1":
+		return accountingOn, true
+	}
+	return accountingUnknown, false
+}
+
+// byteAccountingState reports whether the kernel is counting bytes, judged from one sample.
+// Used only when the sysctl can't be read. Any flow with byte counts means accounting is on;
+// an empty table tells us nothing.
+func byteAccountingState(flows []conntrack.Flow) int {
+	if len(flows) == 0 {
+		return accountingUnknown
+	}
+	for _, f := range flows {
+		if f.HasByteAccounting() {
+			return accountingOn
+		}
+	}
+	return accountingOff
+}
+
+// accountingTracker publishes the byte-accounting state and logs only when it changes, so a
+// node with accounting off warns once instead of every 15s.
+type accountingTracker struct{ last int }
+
+func (a *accountingTracker) observe(flows []conntrack.Flow) int {
+	state, ok := readAcctSysctl()
+	if !ok {
+		state = byteAccountingState(flows)
+	}
+	if state == accountingUnknown || state == a.last {
+		return state
+	}
+	a.last = state
+	metrics.ByteAccountingEnabled.Set(float64(state))
+	if state == accountingOff {
+		log.Printf("WARNING: kernel conntrack byte accounting is OFF on this node; its traffic cost is UNKNOWN, not $0. " +
+			"Fix: sysctl -w net.netfilter.nf_conntrack_acct=1 (the Helm chart's init container normally sets this)")
+	} else {
+		log.Printf("kernel conntrack byte accounting is on")
+	}
+	return state
 }

@@ -14,6 +14,8 @@ export interface KpiPanelProps {
  * against AWS billing or anything else without guessing what "recently" means. */
 export function KpiPanel({ costs, fetchError }: KpiPanelProps) {
   const totals = costs?.totals
+  const cov = costs?.coverage
+  const costUnknown = !!cov?.nodes_without_byte_accounting?.length && cov.nodes_measured <= 0
   const startedAt = costs?.collector_started_at_utc
   const exactStart = fmtExact(startedAt)
   const exactServerTime = fmtExact(costs?.server_time_utc)
@@ -28,7 +30,7 @@ export function KpiPanel({ costs, fetchError }: KpiPanelProps) {
             this session
           </span>
         </div>
-        <div className="value cost">{fmtUSD(totals?.cross_az_cost_usd ?? 0)}</div>
+        <div className="value cost">{costUnknown ? 'unknown' : fmtUSD(totals?.cross_az_cost_usd ?? 0)}</div>
         <div className="sub">
           {sessionSeconds !== null ? (
             <>tracked over {fmtDuration(sessionSeconds)} of collection, not a calendar day</>

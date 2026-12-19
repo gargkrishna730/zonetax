@@ -111,6 +111,9 @@ The collector embeds `ui/dist`, so build the UI before building the collector im
 - **M6 done (2026-10-15):** build writeup at `docs/blog/building-zonetax.md` — the honest version
   (the invalid "within 4%" claim, the three counting bugs, the region bug, why three features were
   cut). Repo topics + homepage set for discoverability.
+- **2026-12-19: kernel byte accounting off is now reported, not a silent $0.** Agent reads the
+  `nf_conntrack_acct` sysctl; collector coverage lists `nodes_without_byte_accounting`; UI/CLI
+  show "unknown" or "partial". Unreleased, not verified live (cluster torn down).
 - **Roadmap is now empty.** Scope is deliberately closed: AWS-only, conntrack (not eBPF), no
   built-in alerting. All three are reasoned non-goals in `ROADMAP.md` — don't re-add without new
   evidence. Next work should come from real user feedback, not the old roadmap.

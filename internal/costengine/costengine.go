@@ -84,11 +84,23 @@ type Coverage struct {
 	// UnmeasuredNodes names nodes with no reporting agent (pod Pending, missing, or unscrapable).
 	// Traffic sourced from these nodes is NOT in the totals above.
 	UnmeasuredNodes []string `json:"unmeasured_nodes,omitempty"`
+	// NodesWithoutByteAccounting names nodes whose agent was scraped but reports kernel
+	// conntrack byte accounting as off (nf_conntrack_acct=0). Their traffic is unknown, not zero.
+	NodesWithoutByteAccounting []string `json:"nodes_without_byte_accounting,omitempty"`
+	// AgentsWithoutByteAccounting counts scraped agent pods reporting accounting off. Counted
+	// per pod (not node) so Measured() subtracts like from like during a DaemonSet rollout.
+	AgentsWithoutByteAccounting int `json:"agents_without_byte_accounting"`
 }
 
 // Complete reports whether every node in the cluster was measured this cycle.
 func (c Coverage) Complete() bool {
-	return c.NodesTotal > 0 && len(c.UnmeasuredNodes) == 0 && c.AgentsFailed == 0
+	return c.NodesTotal > 0 && len(c.UnmeasuredNodes) == 0 && c.AgentsFailed == 0 &&
+		len(c.NodesWithoutByteAccounting) == 0
+}
+
+// Measured is how many agents actually measured bytes: scraped, with byte accounting on.
+func (c Coverage) Measured() int {
+	return c.AgentsScraped - c.AgentsWithoutByteAccounting
 }
 
 // Compute sums the given cross-AZ and same-AZ metric families (typically merged from multiple
